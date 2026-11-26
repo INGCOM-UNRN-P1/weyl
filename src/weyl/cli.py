@@ -131,10 +131,30 @@ def diff_cmd(
 @app.command("doctor")
 def doctor_cmd(json_output: bool = typer.Option(False, "--json", help=JSON_OPT)) -> None:
     """Verifica el estado del entorno de diffing semántico WEYL."""
+    jplag_ok, jplag_det = False, "yutani.jplag no disponible"
+    try:
+        from yutani.jplag import jplag_disponible
+        jplag_ok, jplag_det = jplag_disponible()
+    except ImportError:
+        pass
+
+    componentes = [
+        {
+            "componente": "Extractor estructural",
+            "estado": "OK",
+            "requerido": True,
+            "detalle": "Funciones y bloques por regex y balanceo de llaves (sin AST)",
+        },
+        {
+            "componente": "Motor JPlag (multi-lenguaje)",
+            "estado": "OK" if jplag_ok else "OPCIONAL",
+            "requerido": False,
+            "detalle": jplag_det,
+        },
+    ]
+
     if json_output:
-        _emitir_json("doctor", {"ok": True, "componentes": [{
-            "componente": "Extractor estructural", "estado": "OK", "requerido": True,
-            "detalle": "Funciones y bloques por regex y balanceo de llaves (sin AST)"}]})
+        _emitir_json("doctor", {"ok": True, "componentes": componentes})
         return
     tabla = Table(title="🏥 Diagnóstico del Entorno WEYL (doctor)", border_style="cyan")
     tabla.add_column("Componente", style="bold white")
@@ -148,6 +168,11 @@ def doctor_cmd(json_output: bool = typer.Option(False, "--json", help=JSON_OPT))
         "Extractor estructural",
         "[bold green]✓ Operativo[/bold green]",
         "Funciones y bloques por regex y balanceo de llaves (sin AST)",
+    )
+    tabla.add_row(
+        "Motor JPlag (multi-lenguaje)",
+        "[bold green]✓ Disponible[/bold green]" if jplag_ok else "[yellow]– Opcional[/yellow]",
+        jplag_det,
     )
 
     console.print(tabla)
@@ -440,16 +465,41 @@ def cohort_cmd(
     plantilla: Optional[Path] = typer.Option(None, "--plantilla", exists=True, help="Código de la cátedra (archivo o carpeta) a descontar de cada entrega."),
     comunes: float = typer.Option(0.5, "--comunes", min=0.0, max=1.0, help="Descontar lo que está en al menos esta fracción de las entregas (desde 4 entregas; 0 no descuenta)."),
     csv_salida: Optional[Path] = typer.Option(None, "--csv", help="Escribir la matriz completa en este CSV."),
+    engine: str = typer.Option("ast", "--engine", help="Motor de similitud: ast (Tree-sitter interno) o jplag (multi-lenguaje)."),
+    lang: str = typer.Option("c", "--lang", help="Lenguaje de las entregas cuando se usa --engine jplag (c, python, java)."),
     json_output: bool = typer.Option(False, "--json", help=JSON_OPT),
 ) -> None:
-    """Matriz de similitud de un lote de entregas sobre el AST: todas contra todas.
+    """Matriz de similitud de un lote de entregas sobre el AST o JPlag: todas contra todas.
 
     Renombrar y reordenar funciones no cambia el resultado, y lo que comparte la mayoría del lote no
     cuenta. Es un indicio para mirar a mano, no una prueba de copia. El informe de una cohorte evaluada es de `dredd cluster-errors --similitud`.
     """
     from weyl.core.similitud_ast import comparar_lote, entregas_de_directorio, matriz_csv
 
-    datos = comparar_lote(entregas_de_directorio(directorio), umbral=umbral, plantilla=plantilla, comunes=comunes)
+    if engine == "jplag":
+        from yutani.jplag import ejecutar_jplag
+        try:
+            pares = ejecutar_jplag(directorio, lenguaje=lang, codigo_base=plantilla, umbral=umbral / 100.0)
+        except Exception as exc:
+            err_console.print(f"[red]Error al ejecutar JPlag:[/red] {exc}")
+            raise typer.Exit(code=2) from exc
+        entregas = sorted({p["entrega_a"] for p in pares} | {p["entrega_b"] for p in pares})
+        matriz: dict[str, dict[str, float]] = {e: {o: (100.0 if e == o else 0.0) for o in entregas} for e in entregas}
+        grupos = []
+        for p in pares:
+            a, b, sim = p["entrega_a"], p["entrega_b"], p["similitud_pct"]
+            matriz[a][b] = matriz[b][a] = sim
+            grupos.append({"entregas": [a, b], "similitud_min": sim, "similitud_max": sim})
+        datos = {
+            "motor": "jplag",
+            "entregas": len(entregas) or len(list(directorio.iterdir())),
+            "grupos": grupos,
+            "matriz": matriz,
+            "pares": pares,
+            "sin_codigo": [],
+        }
+    else:
+        datos = comparar_lote(entregas_de_directorio(directorio), umbral=umbral, plantilla=plantilla, comunes=comunes)
     if csv_salida:
         csv_salida.parent.mkdir(parents=True, exist_ok=True)
         csv_salida.write_text(matriz_csv(datos["matriz"]), encoding="utf-8")
