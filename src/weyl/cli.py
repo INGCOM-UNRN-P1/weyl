@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import typer
 from yutani.cli import crear_app
@@ -476,6 +476,7 @@ def cohort_cmd(
     """
     from weyl.core.similitud_ast import comparar_lote, entregas_de_directorio, matriz_csv
 
+    datos: dict[str, Any]
     if engine == "jplag":
         from yutani.jplag import ejecutar_jplag
         try:
