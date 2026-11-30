@@ -86,7 +86,7 @@ weyl doctor
 | `weyl audit-memory` | Audita cambios en llamadas a malloc, calloc, realloc y free entre dos revisiones. |
 | `weyl suggest` | Sugerencias de refactorización comparando con la solución modelo (solo en modo docente). |
 | `weyl similarity` | Similitud estructural entre dos archivos, resistente a renombrar variables y reordenar. |
-| `weyl cohort` | Matriz de similitud de un lote de entregas sobre el AST: todas contra todas. |
+| `weyl cohort` | Matriz de similitud de un lote de entregas sobre el AST o JPlag: todas contra todas. |
 
 Ayuda de cada comando: `weyl <comando> -h`.
 
